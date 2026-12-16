@@ -1165,7 +1165,7 @@ async function load() {
     ]);
     const body = await res.json().catch(() => ({}));
     if (res.status === 401) { refreshing = false; return showGate("login"); }
-    if (!res.ok) throw new Error(body.error || `Request failed (${res.status})`);
+    if (!res.ok) throw new Error(errText(body, res.status));
     if (todayRes && todayRes.ok) {
       const tb = await todayRes.json().catch(() => null);
       if (tb) { todayRows = expandRows(tb); rowCount.today = todayRows.length; }
@@ -1584,7 +1584,7 @@ async function loadTeamData() {
     const qs = saved.start && saved.end ? `&start=${saved.start}&end=${saved.end}` : "";
     const [r] = await Promise.all([fetch(`/api/metabase?q=team${qs}`, { cache: "no-store" }), loadTeamEdits()]);
     const b = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(b.error || `Request failed (${r.status})`);
+    if (!r.ok) throw new Error(errText(b, r.status));
     teamRows = expandRows(b); teamErr = "";
   } catch (e) { teamErr = e.message; if (!teamRows) teamRows = []; }
   renderLeaderboard();
@@ -2736,10 +2736,22 @@ function applyPerms() {
   document.body.classList.toggle("no-edit", !edit);
 }
 const firstAllowedView = () => ["metrics", "queue", "team"].find(can) || (isAdmin() ? "users" : "none");
+// error text from any response body: our { error: "..." }, Vercel's { error: { code, message } }, or nothing
+const errText = (b, status) => {
+  const e = b && b.error;
+  if (typeof e === "string" && e) return e;
+  if (e && typeof e === "object") {
+    const code = e.code ? ` (${e.code})` : "";
+    return status === 504 || /TIMEOUT/i.test(e.code || "")
+      ? `The server took too long to answer${code}. Try again in a few seconds — the database may have been waking up.`
+      : `The server had a problem${code}: ${e.message || "no details"}. Try again; if it keeps happening, check this project’s logs in Vercel.`;
+  }
+  return status >= 500 ? `The server had a problem (HTTP ${status}). Try again in a few seconds.` : `Request failed (${status})`;
+};
 const api = async (url, opts = {}) => {
   const r = await fetch(url, { cache: "no-store", headers: { "Content-Type": "application/json" }, ...opts });
   const b = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(b.error || `Request failed (${r.status})`), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(errText(b, r.status)), { status: r.status });
   return b;
 };
 const post = (url, data) => api(url, { method: "POST", body: JSON.stringify(data) });
