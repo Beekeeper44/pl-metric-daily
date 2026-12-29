@@ -177,6 +177,9 @@
   .pm-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   /* row option pills (Team tab rows) + paste-as-option pills (person window) */
   .row-opts { display: inline-flex; gap: 5px; margin-left: 8px; }
+  .bad-chip { border-color: #ff5a5a !important; color: #fff !important; margin: 4px 2px 0; }
+  .mb-pick { min-width: 260px; max-width: 100%; height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid #39ff14; background: var(--surface); color: #fff; font: 600 .85rem var(--font-body); cursor: pointer; }
+  .pm-grid .mb-pick { width: 100%; margin-top: 4px; }
   /* remove / restore + duplicates */
   .row-x { margin-left: 6px; height: 24px; width: 24px; border-radius: 999px; border: 1px solid var(--line); background: none; color: var(--muted, #8b98a5); font: 800 .8rem var(--font-body); cursor: pointer; }
   .row-x:hover { border-color: #ff5a5a; color: #ff5a5a; }
@@ -1603,6 +1606,7 @@ function demoTeam() {
   ].map(([USER_ID, FULL_NAME, ROLE, EMAIL, TASKS_LAST_14D], i) =>
     ({ USER_ID, FULL_NAME, ROLE, EMAIL, LAST_ACTIVITY_PT: new Date(Date.now() - (i * 7 + 1) * 60000).toISOString(), TASKS_LAST_14D }));
 }
+let mbPeople = [];   // everyone in Metabase 46168 (for the "who is this in 46168?" picker)
 // one list of people: Metabase rows + admin edits + people added by hand
 function teamPeople() {
   const sh = teamShape(teamRows || []);
@@ -1622,22 +1626,29 @@ function teamPeople() {
   // PL roster ⟷ 46168: when a roster person is also in 46168 (same name, or same first + last name, or email),
   // they stay on the PL list with their roster dept/title/tier/manager, and pick up USER_ID, email, last active and tasks.
   const firstLast = n => { const w = slug(n).split("-").filter(x => x.length > 1 && !/^(jr|sr|ii|iii|ma)$/.test(x)); return w.length ? w[0] + "|" + w[w.length - 1] : ""; };
-  const byName = new Map(), byFL = new Map(), byMail = new Map();
+  const byName = new Map(), byFL = new Map(), byMail = new Map(), byKey = new Map(), byLast = new Map();
+  mbPeople = out.slice();
   out.forEach(p => {
+    byKey.set(p.key, p);
     if (p.email && OREGON_DOMAIN.test(p.email)) return;      // Oregon people are never matched to the PL roster
     byName.set(slug(p.name), p);
     const fl = firstLast(p.name); if (fl) byFL.set(fl, byFL.has(fl) ? null : p);      // ambiguous first+last → no match
-    if (p.email) byMail.set(String(p.email).toLowerCase().split("@")[0].replace(/[^a-z]/g, ""), p);
+    if (p.email) byMail.set(String(p.email).toLowerCase().trim(), p);
+    const w = slug(p.name).split("-").filter(x => x.length > 1 && !/^(jr|sr|ii|iii|ma)$/.test(x));
+    if (w.length > 1) { const lk = w[0][0] + "|" + w[w.length - 1]; byLast.set(lk, byLast.has(lk) ? null : p); }   // "p|magat" → Peter Magat (only if unique)
   });
+  const lastKey = n => { const w = slug(n).split("-").filter(x => x.length > 1 && !/^(jr|sr|ii|iii|ma)$/.test(x)); return w.length > 1 ? w[0][0] + "|" + w[w.length - 1] : ""; };
   const claimed = new Set();
   PL_ROSTER.forEach(([name, dept, title, tier, reports]) => {
     const key = "pl:" + slug(name);
     const e = teamEdits[key] || {};
-    const mb = byName.get(slug(name)) || byFL.get(firstLast(name)) || null;
-    if (mb) claimed.add(mb.key);
+    // 1) a saved link (admin user ID picked by an admin), 2) email, 3) same name, 4) same first + last, 5) same last name + first letter
+    const mb = (e.admin_user_id && byKey.get(e.admin_user_id)) || (e.email && byMail.get(String(e.email).toLowerCase().trim()))
+      || byName.get(slug(name)) || byFL.get(firstLast(name)) || byLast.get(lastKey(name)) || null;
+    if (mb && claimed.has(mb.key)) { /* already matched to someone else */ } else if (mb) claimed.add(mb.key);
     out.push({ key, name: e.name || name, role: e.role ?? title, email: e.email || mb?.email || "", team: e.team || "pl", dept: e.dept || dept,
       tier: e.tier || tier, reports: e.reports_to ?? reports, hidden: !!e.hidden, edited: !!teamEdits[key], manual: false, roster: true,
-      seen: mb?.seen ?? null, nums: mb?.nums || {}, mbUserId: mb ? mb.key : "" });
+      seen: mb?.seen ?? null, nums: mb?.nums || {}, mbUserId: mb ? mb.key : "", mbName: mb ? mb.name : "" });
   });
   for (let i = out.length - 1; i >= 0; i--) if (claimed.has(out[i].key) && !out[i].roster) out.splice(i, 1);
   out.forEach(p => { const e = teamEdits[p.key]; if (e && !p.roster) { if (e.dept) p.dept = e.dept; if (e.tier) p.tier = e.tier; if (e.reports_to) p.reports = e.reports_to; } });
@@ -1887,6 +1898,23 @@ function plRow(p, admin, i = 0) {
     <td>${p.tier ? `<span class="tier t-${slug(p.tier)}">${esc(p.tier)}</span>` : ""}</td>
     <td class="pl-rep">${esc(p.reports || "")}</td>
   </tr>${open ? `<tr class="open"><td colspan="${admin ? 6 : 5}">${editRow(p)}</td></tr>` : ""}`;
+}
+/* ---- Link someone to their Metabase 46168 row (so ⇪ Push knows their admin user ID) ---- */
+function mbPicker(p, id) {
+  const last = slug(p.name).split("-").filter(x => x.length > 1).pop() || "", first = slug(p.name)[0] || "";
+  const score = m => { const n = slug(m.name); return (last && n.endsWith(last) ? 2 : 0) + (first && n[0] === first ? 1 : 0); };
+  const list = mbPeople.filter(m => m.name && m.name !== "—").map(m => ({ m, s: score(m) }))
+    .sort((a, b) => b.s - a.s || a.m.name.localeCompare(b.m.name));
+  const best = list.filter(x => x.s >= 2), rest = list.filter(x => x.s < 2);
+  const opt = ({ m }) => `<option value="${esc(m.key)}" data-email="${esc(m.email || "")}">${esc(m.name)}${m.email ? ` — ${esc(m.email)}` : ""}</option>`;
+  return `<select id="${id}" class="mb-pick"><option value="">Pick who ${esc(p.name)} is in 46168…</option>
+    ${best.length ? `<optgroup label="Best matches">${best.map(opt).join("")}</optgroup>` : ""}<optgroup label="Everyone in 46168">${rest.map(opt).join("")}</optgroup></select>`;
+}
+async function linkMb(key, sel) {
+  const o = sel.selectedOptions[0]; if (!o || !o.value) throw new Error("Pick someone from the list first.");
+  if (!me) throw new Error("Sign in on the live site to save.");
+  await post("/api/team", { action: "link", key, admin_user_id: o.value, email: o.dataset.email || null });
+  await loadTeamEdits(); renderLeaderboard();
 }
 /* ---- Remove people / groups (admins). Hand-added people are deleted; Metabase people are hidden (restore from the Hidden list). ---- */
 let dupKeys = new Set();
@@ -2138,7 +2166,9 @@ async function applyGroupOption(id, n) {
     <span class="spacer"></span>${isAdmin() && pushable ? `<button class="pm-push-btn" data-bulk-push="1">⇪ Push ${pushable} to admin</button>` : ""}<button class="row-btn" data-bulk-close="1">Done</button>`);
 }
 async function pushGroup() {
-  const keys = (bulkState?.done || []).filter(k => lastPeople[k]?.adminUserId);
+  const all = (bulkState?.done || []).filter(k => lastPeople[k]);
+  const keys = all.filter(k => lastPeople[k].adminUserId), noId = all.filter(k => !lastPeople[k].adminUserId);
+  const badList = [];   // { key, why }
   const st = await adminApiStatus();
   if (!confirm(`Write skill changes for ${keys.length} people to Arena admin?`)) return;
   let ok = 0, bad = 0, calls = 0, i = 0;
@@ -2148,8 +2178,11 @@ async function pushGroup() {
     const p = lastPeople[k], pushed = p.pushed || {};
     const changes = SKILLS.filter(s => typeof p.skills?.[s] === "boolean" && pushed[s] !== p.skills[s]).map(s => ({ skill: s, enabled: p.skills[s] }));
     if (changes.length) {
-      try { const r = await post("/api/admin-skills", { key: k, userId: p.adminUserId, changes, confirm: true }); calls += r.results.length; r.ok ? ok++ : bad++; }
-      catch { bad++; }
+      try {
+        const r = await post("/api/admin-skills", { key: k, userId: p.adminUserId, changes, confirm: true }); calls += r.results.length;
+        if (r.ok) ok++; else { bad++; const f = r.results.filter(x => !x.ok); badList.push({ key: k, why: `${f.length} skill${f.length === 1 ? "" : "s"} failed (${f[0]?.skill}: HTTP ${f[0]?.status || "?"} ${f[0]?.detail || ""})` }); }
+      }
+      catch (err) { bad++; badList.push({ key: k, why: err.message }); }
     } else ok++;
     setBulk(`<span>Writing to Arena admin… <b>${i}</b> / ${keys.length} — ${esc(p.name)}</span><span class="push-bar small"><span style="width:${(i / keys.length) * 100}%"></span></span>`);
   }
@@ -2157,7 +2190,9 @@ async function pushGroup() {
   bad ? toast(`Group push finished: <b>${ok}</b> of ${keys.length} people written to admin, <b>${bad}</b> with errors — open them and press ⇪ Push to retry.`, "bad", 0)
       : toast(`Group push finished: all <b>${keys.length}</b> people written to Arena admin (${calls} skill changes).`, "ok");
   bulkState = null;   // pushed — the next row switches start a new list
-  setBulk(`<span><b>${ok}</b> people up to date in admin${bad ? ` · <span class="um-red">${bad} with errors — open them and press ⇪ Push to see which skills</span>` : ""} · ${calls} skill calls.</span>
+  // name the people who didn't go through — click a name to open them
+  const chip = (k, why) => `<button type="button" class="row-btn bad-chip" data-person="${esc(k)}" title="${esc(why)}">${esc(lastPeople[k]?.name || k)}</button>`;
+  setBulk(`<span><b>${ok}</b> people up to date in admin · ${calls} skill calls.${bad ? `<br><span class="um-red">${bad} with errors:</span> ${badList.map(b => chip(b.key, b.why)).join(" ")} <span class="hint">hover for the error · click to open and ⇪ Push</span>` : ""}${noId.length ? `<br><span class="um-red">${noId.length} not pushed — no admin user ID:</span> ${noId.map(k => chip(k, "Not matched to Metabase 46168 — open, press ⇪ Push and pick who they are")).join(" ")}` : ""}</span>
     <span class="spacer"></span><button class="row-btn" data-bulk-close="1">Done</button>`);
 }
 const rosterIdx = Object.fromEntries(PL_ROSTER.map((r, i) => ["pl:" + slug(r[0]), i]));
@@ -2372,7 +2407,8 @@ function openPerson(key, edit = false) {
       ${pl ? `<label>Dept<select id="pm-f-dept">${["", ...PL_DEPTS].map(d => `<option value="${d}"${(p.dept || "") === d ? " selected" : ""}>${d || "—"}</option>`).join("")}</select></label>
       <label>Tier<select id="pm-f-tier">${["", ...PL_TIERS].map(t => `<option value="${t}"${(p.tier || "") === t ? " selected" : ""}>${t || "—"}</option>`).join("")}</select></label>
       <label>Reports to<input id="pm-f-rep" value="${esc(p.reports || "")}" list="pl-leads"></label>` : ""}
-      <label>Admin user ID${p.mbUserId || (!p.roster && !p.manual) ? ` <span class="uid-src">from 46168</span>` : ""}<input id="pm-f-uid" value="${esc(p.adminUserId || "")}" placeholder="not in 46168 — paste it here" spellcheck="false"></label>
+      <label>Admin user ID${p.mbUserId || (!p.roster && !p.manual) ? ` <span class="uid-src">from 46168</span>` : ""}<input id="pm-f-uid" value="${esc(p.adminUserId || "")}" placeholder="not in 46168 — pick below or paste it" spellcheck="false"></label>
+      <label>Who they are in 46168${p.mbName ? ` <span class="uid-src">${esc(p.mbName)}</span>` : ""}${mbPicker(p, "pm-f-mb")}</label>
       <label class="pm-hide"><input type="checkbox" id="pm-f-hidden"${p.hidden ? " checked" : ""}> Hide from the team list</label>
     </div>` : "");
   renderPmSkills();
@@ -2438,8 +2474,8 @@ async function showPush() {
   box.hidden = false;
   const mode = `<span class="push-mode live">Writes to Arena admin</span>`;
   if (!p.adminUserId) {
-    box.innerHTML = `${mode}<p><b>${esc(p.name)}</b> isn’t in Metabase 46168, so there’s no admin user ID to write to. Check their name in 46168, or press <b>✎ Edit</b> and paste their <b>Admin user ID</b>.</p>
-      <div class="push-acts"><button type="button" class="row-btn" data-push-close="1">OK</button></div>`;
+    box.innerHTML = `${mode}<p>Couldn’t find <b>${esc(p.name)}</b> in Metabase 46168 by name. Pick who they are there — it saves their admin user ID, then you can push.</p>
+      <div class="push-acts">${mbPicker(p, "pm-mb-pick")}<button type="button" class="pm-push-btn" data-mb-link="1">Link &amp; push</button><button type="button" class="row-btn" data-push-close="1">Cancel</button></div>`;
   } else if (!diff.length) {
     box.innerHTML = `${mode}<p>Admin already matches — nothing to push.</p><div class="push-acts"><button type="button" class="row-btn" data-push-close="1">OK</button></div>`;
   } else {
@@ -2702,6 +2738,11 @@ $("person-modal").addEventListener("click", async e => {
   if (id === "pm-push-btn") return showPush();
   if (e.target.closest("[data-push-close]")) { $("pm-push").hidden = true; return fitPm(); }
   if (e.target.closest("[data-push-go]")) return doPush();
+  if (e.target.closest("[data-mb-link]")) {        // link to their 46168 row, then show the push again
+    const sel = $("pm-mb-pick");
+    return linkMb(pmKey, sel).then(() => { openPerson(pmKey, false); showPush(); })
+      .catch(err => { const m = $("pm-msg"); if (m) { m.className = "um-msg um-red"; m.textContent = err.message; } else toast(esc(err.message), "bad"); });
+  }
   if (id === "pm-stop") return $("person-modal").close();         // Cancel = drop unsaved changes and close
   try {
     if (id === "pm-save") {
@@ -2796,6 +2837,14 @@ async function showGate(mode, arg) {
     sub.textContent = "Sign in";
     f.innerHTML = field("g-email", "Email", "email", 'autocomplete="username" required') + field("g-pass", "Password", "password", 'autocomplete="current-password" required');
     btn.textContent = "Sign in";
+    f.insertAdjacentHTML("beforeend", `<p class="hint"><a href="#" class="um-a" data-forgot="1">Forgot password?</a></p>`);
+  } else if (mode === "reset") {
+    sub.textContent = "Reset your password";
+    f.innerHTML = field("g-email", "Email", "email", 'autocomplete="username" required') +
+      field("g-code", "Reset code (RESET_CODE in Vercel)", "text", "required") +
+      field("g-pass", "New password (10+ characters)", "password", 'autocomplete="new-password" minlength="10" required') +
+      `<p class="hint"><a href="#" class="um-a" data-back-login="1">Back to sign in</a></p>`;
+    btn.textContent = "Save and sign in";
   } else if (mode === "setup") {
     sub.textContent = "First-time setup — create the first admin";
     f.innerHTML = arg
@@ -2821,6 +2870,13 @@ async function showGate(mode, arg) {
   }
   f.querySelector("input")?.focus();
 }
+document.addEventListener("change", e => {
+  if (e.target.id === "pm-f-mb" && e.target.value && $("pm-f-uid")) $("pm-f-uid").value = e.target.value;
+});
+$("gate-fields").addEventListener("click", e => {
+  if (e.target.closest("[data-forgot]")) { e.preventDefault(); const em = $("g-email")?.value; showGate("reset"); if (em) $("g-email").value = em; }
+  if (e.target.closest("[data-back-login]")) { e.preventDefault(); showGate("login"); }
+});
 $("gate-form").addEventListener("submit", async e => {
   e.preventDefault();
   const v = id => ($(id) ? $(id).value : "");
@@ -2829,6 +2885,7 @@ $("gate-form").addEventListener("submit", async e => {
   try {
     let r;
     if (gateMode === "login") r = await post("/api/session", { action: "login", email: v("g-email"), password: v("g-pass") });
+    if (gateMode === "reset") r = await post("/api/session", { action: "reset", email: v("g-email"), code: v("g-code"), password: v("g-pass") });
     if (gateMode === "setup") r = await post("/api/session", { action: "setup", name: v("g-name"), email: v("g-email"), password: v("g-pass"), code: v("g-code") });
     if (gateMode === "invite") {
       if (v("g-pass") !== v("g-pass2")) throw new Error("The two passwords don’t match.");

@@ -82,6 +82,12 @@ The Metrics view scales itself to fill the monitor exactly (no scrolling, no emp
 - Rows are sent compact (`{ cols, data, count }`) to stay under Vercel's 4.5 MB response limit (~12k orders ≈ 1.8 MB).
 - The status bar shows how many rows came back from 4999 and 46135. **Queue → All Rows** lists every row returned.
 
+## Matching PL people to Metabase 46168 (for ⇪ Push)
+⇪ Push needs each person's admin USER_ID from 46168. A PL roster person is matched to their 46168 row by, in order: a link an admin picked, email, exact name, first + last name, then last name + first letter when only one person fits (so “Peds Magat” finds “Peter Magat”). If none fits, ⇪ Push shows **Pick who they are in 46168** (best matches first) → **Link & push** saves it for everyone. In ✎ Edit there's the same picker next to Admin user ID. After a group push, anyone who failed or had no ID is listed by name — hover for the error, click to open them.
+
+## Forgot password (no SQL)
+Add `RESET_CODE` (any secret word) in Vercel → Environment Variables and redeploy. On the sign-in screen click **Forgot password?**, enter your email, the reset code and a new password — it saves and signs you in. Remove `RESET_CODE` afterwards so the screen is off again.
+
 ## Tabs
 The Users tab always stays at normal size (it never shrinks to fit); its action links wrap instead.
 **Metrics · Queue · Team** — all three use the same size (the Metrics fit-to-screen scale); a table only shrinks if it would otherwise scroll sideways.

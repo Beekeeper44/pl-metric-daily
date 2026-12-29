@@ -5,6 +5,7 @@
 // POST /api/team { action: "delete", key }   (admins; hand-added people only — Metabase people are hidden instead)
 // POST /api/team { action: "remove", keys: [...] }  (admins; hand-added → deleted, Metabase people → hidden)
 // POST /api/team { action: "restore", keys: [...] } (admins; un-hide)
+// POST /api/team { action: "link", key, admin_user_id, email }  (admins; match someone to their 46168 row)
 // POST /api/team { action: "reset",  key }   (admins; drop edits so Metabase values show again — keeps order + skills)
 // POST /api/team { action: "order",  keys: [...] }   (admins; saves the on-screen order of one team, 1..n)
 // POST /api/team { action: "skills", key, skills: { "Crop": true, "Edge": false, … } }   (admins)
@@ -39,6 +40,13 @@ export default async function handler(req, res) {
                  admin_user_id = COALESCE($11, pmd_team.admin_user_id)`,
         [String(b.key).slice(0, 200), clip(b.name), clip(b.role), clip(b.email), team, clip(b.dept, 40), clip(b.tier, 40), clip(b.reports_to), !!b.hidden, me.email,
          b.admin_user_id === undefined ? null : clip(b.admin_user_id, 80)]);
+      return send(res, 200, { ok: true });
+    }
+    if (b.action === "link") {   // tie a roster/hand-added person to their Metabase 46168 row
+      if (!b.key || !b.admin_user_id) return send(res, 400, { error: "Pick who they are in Metabase 46168." });
+      await q(`INSERT INTO pmd_team (key, admin_user_id, email, updated_by, updated_at) VALUES ($1, $2, $3, $4, now())
+               ON CONFLICT (key) DO UPDATE SET admin_user_id = $2, email = COALESCE($3, pmd_team.email), updated_by = $4, updated_at = now()`,
+        [String(b.key).slice(0, 200), clip(b.admin_user_id, 80), clip(b.email), me.email]);
       return send(res, 200, { ok: true });
     }
     if (b.action === "add") {

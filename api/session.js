@@ -3,6 +3,7 @@
 // POST /api/session { action: "logout" }
 // POST /api/session { action: "setup",  name, email, password, code }   (first admin only, needs SETUP_CODE)
 // POST /api/session { action: "password", current, password }           (change your own password)
+// POST /api/session { action: "reset", email, code, password }           (forgot password; needs RESET_CODE in Vercel — no SQL)
 import { q } from "../lib/db.js";
 import { send, body } from "../lib/http.js";
 import {
@@ -58,6 +59,20 @@ export default async function handler(req, res) {
       return send(res, 200, { user: publicUser(u) });
     }
 
+    if (b.action === "reset") {
+      if (!process.env.RESET_CODE) return send(res, 403, { error: "Password reset isn’t turned on. In Vercel add RESET_CODE (any secret word), redeploy, then try again." });
+      const email = normEmail(b.email);
+      if (await tooManyAttempts(email)) return send(res, 429, { error: "Too many tries. Wait 15 minutes and try again." });
+      if (String(b.code || "") !== process.env.RESET_CODE) { await noteFailedAttempt(email); return send(res, 403, { error: "Wrong reset code." }); }
+      if (!validEmail(email)) return send(res, 400, { error: "Enter a valid email." });
+      if (String(b.password || "").length < 10) return send(res, 400, { error: "Password must be at least 10 characters." });
+      const pass = hashPassword(b.password);
+      let u = (await q("UPDATE pmd_users SET pass_hash = $1, session_v = session_v + 1, disabled = false, last_login = now() WHERE email = $2 RETURNING id, email, name, role, perms, session_v", [pass, email]))[0];
+      if (!u) return send(res, 404, { error: "No account with that email." });
+      await clearAttempts(email);
+      setSession(res, u);
+      return send(res, 200, { user: publicUser(u) });
+    }
     if (b.action === "password") {
       const me = await currentUser(req);
       if (!me) return send(res, 401, { error: "Sign in first." });
