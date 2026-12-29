@@ -1251,7 +1251,7 @@ function render() {
   $("refresh").onclick = load;
   if ($("load-csv")) $("load-csv").onclick = () => $("csv").click();
   if ($("add-user")) $("add-user").onclick = () => { goView("users"); setTimeout(() => $("inv-name").focus(), 50); };
-  document.title = `(${queue.length}) PL Metric Daily`;
+  document.title = "PL Metric Daily";
   $("brand-sub").textContent = `Precision Labeling · ${new Date().toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}${fetchedAt ? ` · updated ${fetchedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}`;
   $("queue-tab-count").textContent = fmt(queue.length);
   renderEvNotice();
