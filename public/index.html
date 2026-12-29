@@ -177,6 +177,8 @@
   .pm-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   /* row option pills (Team tab rows) + paste-as-option pills (person window) */
   .row-opts { display: inline-flex; gap: 5px; margin-left: 8px; }
+  .err-line { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+  .err-why { color: #ff8a8a; font: 600 .8rem var(--font-mono, monospace); word-break: break-word; }
   .bad-chip { border-color: #ff5a5a !important; color: #fff !important; margin: 4px 2px 0; }
   .mb-pick { min-width: 260px; max-width: 100%; height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid #39ff14; background: var(--surface); color: #fff; font: 600 .85rem var(--font-body); cursor: pointer; }
   .pm-grid .mb-pick { width: 100%; margin-top: 4px; }
@@ -1606,6 +1608,8 @@ function demoTeam() {
   ].map(([USER_ID, FULL_NAME, ROLE, EMAIL, TASKS_LAST_14D], i) =>
     ({ USER_ID, FULL_NAME, ROLE, EMAIL, LAST_ACTIVITY_PT: new Date(Date.now() - (i * 7 + 1) * 60000).toISOString(), TASKS_LAST_14D }));
 }
+// roster people whose 46168 row has a different name (USER_ID from 46168)
+const KNOWN_MB = { "princess-cabalar": "5777da70-20a1-400d-bc74-183d7a116cc8" };   // = Princess Cordova, princess.c@
 let mbPeople = [];   // everyone in Metabase 46168 (for the "who is this in 46168?" picker)
 // one list of people: Metabase rows + admin edits + people added by hand
 function teamPeople() {
@@ -1637,15 +1641,31 @@ function teamPeople() {
     const w = slug(p.name).split("-").filter(x => x.length > 1 && !/^(jr|sr|ii|iii|ma)$/.test(x));
     if (w.length > 1) { const lk = w[0][0] + "|" + w[w.length - 1]; byLast.set(lk, byLast.has(lk) ? null : p); }   // "p|magat" → Peter Magat (only if unique)
   });
+  // 46168 often has a shorter name: "Adrian Carlo" / "John Paulo" / "Jonel Najera" / "Ian f" for the full roster name.
+  // Match when every word of the 46168 name is in the roster name (a lone letter = start of a later word), only if exactly one row fits.
+  const words = n => slug(n).split("-").filter(x => x && !/^(jr|sr|ii|iii|ma)$/.test(x) && !/\d/.test(x));   // drop codes like "ZZ140624"
+  const wordMatch = (name, claimed) => {
+    const rw = words(name); if (!rw.length) return null;
+    const fits = mbPeople.filter(m => {
+      if (claimed.has(m.key) || (m.email && OREGON_DOMAIN.test(m.email))) return false;
+      const mw = words(m.name);
+      // one-word name left ("ZZ140624 Padrinao") → also needs the email name in the roster name (raymond@ → Jan Raymond Padrinao)
+      if (mw.length === 1) { const loc = String(m.email || "").split("@")[0].toLowerCase().split(/[^a-z]+/).filter(x => x.length > 2);
+        return mw[0] === rw[rw.length - 1] && loc.length > 0 && loc.every(x => rw.includes(x)); }
+      return mw.every((w, i) => w.length === 1 ? rw.slice(1).some(r => r.startsWith(w)) : rw.includes(w)) && mw.filter(w => w.length > 1).length >= (mw.length === 2 && mw[1].length === 1 ? 1 : 2) && (mw[0] === rw[0] || rw.includes(mw[0]));
+    });
+    return fits.length === 1 ? fits[0] : null;
+  };
   const lastKey = n => { const w = slug(n).split("-").filter(x => x.length > 1 && !/^(jr|sr|ii|iii|ma)$/.test(x)); return w.length > 1 ? w[0][0] + "|" + w[w.length - 1] : ""; };
   const claimed = new Set();
   PL_ROSTER.forEach(([name, dept, title, tier, reports]) => {
     const key = "pl:" + slug(name);
     const e = teamEdits[key] || {};
     // 1) a saved link (admin user ID picked by an admin), 2) email, 3) same name, 4) same first + last, 5) same last name + first letter
-    const mb = (e.admin_user_id && byKey.get(e.admin_user_id)) || (e.email && byMail.get(String(e.email).toLowerCase().trim()))
-      || byName.get(slug(name)) || byFL.get(firstLast(name)) || byLast.get(lastKey(name)) || null;
-    if (mb && claimed.has(mb.key)) { /* already matched to someone else */ } else if (mb) claimed.add(mb.key);
+    let mb = (e.admin_user_id && byKey.get(e.admin_user_id)) || (KNOWN_MB[slug(name)] && byKey.get(KNOWN_MB[slug(name)])) || (e.email && byMail.get(String(e.email).toLowerCase().trim()))
+      || byName.get(slug(name)) || byFL.get(firstLast(name)) || byLast.get(lastKey(name)) || wordMatch(name, claimed) || null;
+    if (mb && claimed.has(mb.key) && !(e.admin_user_id && e.admin_user_id === mb.key)) mb = null;   // one 46168 row → one person
+    if (mb) claimed.add(mb.key);
     out.push({ key, name: e.name || name, role: e.role ?? title, email: e.email || mb?.email || "", team: e.team || "pl", dept: e.dept || dept,
       tier: e.tier || tier, reports: e.reports_to ?? reports, hidden: !!e.hidden, edited: !!teamEdits[key], manual: false, roster: true,
       seen: mb?.seen ?? null, nums: mb?.nums || {}, mbUserId: mb ? mb.key : "", mbName: mb ? mb.name : "" });
@@ -1780,7 +1800,6 @@ const PL_ROSTER = [  // name · dept · title · tier · reports to  (edit in Te
   ["Michaela Cruz", "Data", "Data Annotator 1", "Prime", "Peds Magat"],
   ["Princess Cabalar", "Data", "Data Annotator 1", "Prime", "Peds Magat"],
   ["Carmen Cortez", "Data", "Data Annotator 1", "Prime", "Peds Magat"],
-  ["KJ Villanueva", "Data", "Data Annotator 1", "Prime", "Peds Magat"],
   ["Vince Alfred Fernandez", "Items", "Item Annotator 1", "Prime", "Peds Magat"],
   ["Maher Calingasan", "Data", "Data Annotator 1", "Prime", "Peds Magat"],
   ["Abraham Salisi", "Data", "Data Annotator 1", "Prime", "Peds Magat"],
@@ -1798,7 +1817,6 @@ const PL_ROSTER = [  // name · dept · title · tier · reports to  (edit in Te
   ["John Michael Geroso Macasaya", "Data", "Data Annotator 1", "Prime", "Peds Magat"],
   ["Eugene Richard Rusios Acaba", "Data", "Data Annotator 1", "Prime", "Peds Magat"],
   ["Donald Panlilio Quinones", "Grading", "Grading Annotator 1", "Prime", "Ehm Crucillo"],
-  ["Rodelyne Gravo Santos", "Data", "Data Annotator 1", "Prime", "Peds Magat"],
   ["Rodjie Escuro", "Data", "Data Annotator 1", "Prime", "Peds Magat"],
   ["Quennie Rose Lozano", "Data", "Data Annotator 1", "Prime", "Peds Magat"],
   ["Remzen Karla Palo", "Data", "Data Annotator 1", "Prime", "Peds Magat"],
@@ -2192,7 +2210,7 @@ async function pushGroup() {
   bulkState = null;   // pushed — the next row switches start a new list
   // name the people who didn't go through — click a name to open them
   const chip = (k, why) => `<button type="button" class="row-btn bad-chip" data-person="${esc(k)}" title="${esc(why)}">${esc(lastPeople[k]?.name || k)}</button>`;
-  setBulk(`<span><b>${ok}</b> people up to date in admin · ${calls} skill calls.${bad ? `<br><span class="um-red">${bad} with errors:</span> ${badList.map(b => chip(b.key, b.why)).join(" ")} <span class="hint">hover for the error · click to open and ⇪ Push</span>` : ""}${noId.length ? `<br><span class="um-red">${noId.length} not pushed — no admin user ID:</span> ${noId.map(k => chip(k, "Not matched to Metabase 46168 — open, press ⇪ Push and pick who they are")).join(" ")}` : ""}</span>
+  setBulk(`<span><b>${ok}</b> people up to date in admin · ${calls} skill calls.${bad ? `<br><span class="um-red">${bad} with errors</span> — click a name to open them and ⇪ Push again:${badList.map(b => `<span class="err-line">${chip(b.key, b.why)} <span class="err-why">${esc(b.why)}</span></span>`).join("")}` : ""}${noId.length ? `<br><span class="um-red">${noId.length} not pushed — no admin user ID:</span> ${noId.map(k => chip(k, "Not matched to Metabase 46168 — open, press ⇪ Push and pick who they are")).join(" ")}` : ""}</span>
     <span class="spacer"></span><button class="row-btn" data-bulk-close="1">Done</button>`);
 }
 const rosterIdx = Object.fromEntries(PL_ROSTER.map((r, i) => ["pl:" + slug(r[0]), i]));
